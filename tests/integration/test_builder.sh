@@ -75,7 +75,7 @@ test_sample() {
   if wait_for_http "http://localhost:${host_port}/"; then
     local body
     body=$(curl -sf "http://localhost:${host_port}/")
-    if echo "${body}" | grep -qi "hello"; then
+    if grep -qi "hello" <<< "${body}"; then
       pass "${lang}: root endpoint returned expected response"
     else
       fail "${lang}: unexpected response body: ${body}"
