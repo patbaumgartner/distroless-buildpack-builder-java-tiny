@@ -137,7 +137,7 @@ if [[ -n "${ORDER_IDS}" ]]; then
     BP_VER="${VERS[$idx]:-}"
     # The URI contains the buildpack name (last path segment) and version after ':'
     BP_SHORT="${BP_ID##*/}"
-    if echo "${BUILDPACK_URIS}" | grep -q "${BP_SHORT}:${BP_VER}"; then
+    if grep -q "${BP_SHORT}:${BP_VER}" <<< "${BUILDPACK_URIS}"; then
       pass "Order group '${BP_ID}:${BP_VER}' matches a buildpack URI"
     else
       fail "Order group '${BP_ID}:${BP_VER}' has no matching buildpack URI"
