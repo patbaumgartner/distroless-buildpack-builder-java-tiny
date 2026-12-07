@@ -1,2 +1,1 @@
-exclude=SC1091
-severity=style
+disable=SC1091
