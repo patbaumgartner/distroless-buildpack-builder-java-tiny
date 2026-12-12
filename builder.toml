@@ -8,7 +8,7 @@ description = "A Cloud Native Buildpack builder using Google Distroless run imag
     image = "ghcr.io/patbaumgartner/distroless-buildpack-builder-java-tiny/run:latest"
 
 [lifecycle]
-  version = "0.21.7"
+  version = "0.21.32"
 
 # Explicitly declare target platforms so pack does not iterate over every
 # manifest in a multi-arch OCI image index. Attestation manifests pushed
@@ -26,19 +26,19 @@ description = "A Cloud Native Buildpack builder using Google Distroless run imag
 # Buildpacks embedded into this builder image
 
 [[buildpacks]]
-  uri = "docker://paketobuildpacks/java-native-image:14.3.0"
+  uri = "docker://paketobuildpacks/java-native-image:14.17.0"
 
 [[buildpacks]]
-  uri = "docker://paketobuildpacks/java:21.4.0"
+  uri = "docker://paketobuildpacks/java:22.13.0"
 
 # Detection order (first match wins)
 
 [[order]]
   [[order.group]]
     id      = "paketo-buildpacks/java-native-image"
-    version = "14.3.0"
+    version = "14.17.0"
 
 [[order]]
   [[order.group]]
     id      = "paketo-buildpacks/java"
-    version = "21.4.0"
+    version = "22.13.0"

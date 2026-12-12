@@ -2,23 +2,26 @@
 
 ## Getting Help
 
-- **Documentation** — start with [README.md](README.md) for usage and [CONTRIBUTING.md](CONTRIBUTING.md) for development setup.
-- **Bug reports** — open a [GitHub Issue](https://github.com/patbaumgartner/distroless-buildpack-builder-java-tiny/issues/new?template=bug_report.md).
-- **Feature requests** — open a [GitHub Issue](https://github.com/patbaumgartner/distroless-buildpack-builder-java-tiny/issues/new?template=feature_request.md).
-- **Security vulnerabilities** — see [SECURITY.md](SECURITY.md) (do **not** open a public issue).
+For usage questions or troubleshooting, open a [GitHub issue](https://github.com/patbaumgartner/distroless-buildpack-builder-java-tiny/issues/new) and include the following.
 
-## Compatibility
+- What you are building
+- The command you ran
+- Relevant logs or error output
+- Your `pack version` and `docker version`
 
-| Component | Minimum version |
-|-----------|----------------|
-| Docker | 20.10 |
-| pack CLI | 0.33 |
-| Java / Maven | JDK 25+ (for sample apps) |
+## Bug Reports
 
-## Scope
+Follow the bug report template and include steps to reproduce the problem.
 
-This project provides a **CNB builder image** and supporting stack images. It does **not** include:
+## Security Issues
 
-- Application source code beyond the integration test samples
-- JDK or GraalVM distributions (these are resolved by the Paketo buildpacks at build time)
-- Runtime monitoring or APM tooling (see the Cost and Capacity section in README.md for guidance)
+Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
+
+## Feature Requests
+
+Open an issue with the use case and the behavior you need.
+
+## Response Expectations
+
+Maintainers review requests on a best-effort basis.
+Critical security matters are prioritized.

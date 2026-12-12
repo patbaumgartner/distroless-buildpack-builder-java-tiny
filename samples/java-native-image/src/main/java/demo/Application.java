@@ -5,7 +5,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Distroless sample application (GraalVM Native Image). */
+/** Serves the endpoints used by the builder integration tests. */
 @SpringBootApplication
 @RestController
 public class Application {

@@ -1,6 +1,6 @@
 # Sample: Java / Spring Boot (JVM)
 
-Minimal Spring Boot web application that demonstrates the distroless buildpack builder with a standard JVM runtime.
+A Spring Boot web app that runs on a JVM.
 
 ## Endpoints
 
@@ -20,7 +20,7 @@ pack build my-java-app \
 ## Build with Maven
 
 ```bash
-mvn spring-boot:build-image
+mvn spring-boot:build-image -Dspring-boot.build-image.imageName=my-java-app
 ```
 
 ## Run
@@ -32,13 +32,14 @@ curl http://localhost:8080/
 
 ## Build environment variables
 
-See `project.toml` for buildpack configuration:
+Pack reads these settings from `project.toml`.
 
 | Variable | Value | Purpose |
 |----------|-------|---------|
 | `BP_DIRECT_PROCESS` | `true` | Direct process launch (no shell) |
 | `BP_JVM_VERSION` | `25` | Target JDK version |
-| `BP_JVM_JLINK_ENABLED` | `true` | Generate minimal custom JRE with jlink |
+| `BP_JVM_JLINK_ENABLED` | `true` | Generate a custom JRE with jlink |
+| `BP_SPRING_CLOUD_BINDINGS_DISABLED` | `true` | Skip Spring Cloud Bindings for Spring Boot 4.2 |
 
 ## Tests
 
@@ -46,10 +47,8 @@ See `project.toml` for buildpack configuration:
 mvn test
 ```
 
-Runs endpoint-level integration tests using Spring MockMvc.
+The MockMvc tests cover both endpoints.
 
 ## Runtime Constraints
 
-This sample is built for the distroless run image profile used by this repository.
-Review runtime compatibility notes in the root README before using this pattern
-for workloads that depend on system SSL/CA bundles or extra native libraries.
+See [Runtime Compatibility](../../README.md#runtime-compatibility) for system TLS and native library requirements.

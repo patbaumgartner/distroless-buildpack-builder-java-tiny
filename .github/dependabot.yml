@@ -40,8 +40,9 @@ updates:
   ignore:
   - dependency-name: ubuntu
     update-types:
-    - version-update:semver-minor
     - version-update:semver-major
+    - version-update:semver-minor
+    - version-update:semver-patch
 - package-ecosystem: docker
   directory: /stack/run
   schedule:

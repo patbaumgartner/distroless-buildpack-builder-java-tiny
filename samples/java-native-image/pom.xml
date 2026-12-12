@@ -19,6 +19,7 @@
 
   <properties>
     <java.version>25</java.version>
+    <spring-boot.build-image.builder>ghcr.io/patbaumgartner/distroless-buildpack-builder-java-tiny:latest</spring-boot.build-image.builder>
     <maven-checkstyle-plugin.version>3.6.0</maven-checkstyle-plugin.version>
     <checkstyle.version>14.5.0</checkstyle.version>
   </properties>
@@ -55,8 +56,11 @@
         <artifactId>spring-boot-maven-plugin</artifactId>
         <configuration>
           <image>
-            <builder>ghcr.io/patbaumgartner/distroless-buildpack-builder-java-tiny:latest</builder>
             <pullPolicy>IF_NOT_PRESENT</pullPolicy>
+            <env>
+              <BP_NATIVE_IMAGE>true</BP_NATIVE_IMAGE>
+              <BP_JVM_VERSION>${java.version}</BP_JVM_VERSION>
+            </env>
           </image>
         </configuration>
       </plugin>
@@ -73,6 +77,8 @@
         </dependencies>
         <configuration>
           <configLocation>google_checks.xml</configLocation>
+          <consoleOutput>true</consoleOutput>
+          <failsOnError>true</failsOnError>
           <failOnViolation>true</failOnViolation>
           <violationSeverity>warning</violationSeverity>
           <includeTestSourceDirectory>true</includeTestSourceDirectory>

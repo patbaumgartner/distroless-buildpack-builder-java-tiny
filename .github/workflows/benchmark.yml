@@ -17,7 +17,8 @@ on:
       iterations:
         description: "Number of build iterations per sample"
         required: false
-        default: "3"
+        type: number
+        default: 3
 
 concurrency:
   group: benchmark-${{ github.ref }}
@@ -43,25 +44,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - sample: java
-            java_version: "25"
-          - sample: java-native-image
-            java_version: "25"
+        sample: [java, java-native-image]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up pack CLI
         uses: buildpacks/github-actions/setup-pack@7078125d8e32d4e192e8d06eefc2fc3a76eb16ad # v6.2.5
-
-      - name: Set up Java (Spring Boot sample only)
-        if: matrix.java_version != ''
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: ${{ matrix.java_version }}
-          cache: maven
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -72,9 +61,14 @@ jobs:
 
       - name: Run build benchmark (${{ matrix.sample }})
         id: bench
+        env:
+          ITERATIONS: ${{ github.event.inputs.iterations || '3' }}
         run: |
           set -euo pipefail
-          ITERATIONS="${{ github.event.inputs.iterations || '3' }}"
+          if [[ ! "${ITERATIONS}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Build iterations must be a positive integer" >&2
+            exit 1
+          fi
           SAMPLE="${{ matrix.sample }}"
           BUILDER="${{ env.IMAGE_BASE }}:latest"
           IMAGE="benchmark/${{ matrix.sample }}:bench"
@@ -88,15 +82,32 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           for i in $(seq 1 "${ITERATIONS}"); do
-            START=$(date +%s%N)
-            pack build "${IMAGE}" \
-              --path "./samples/${SAMPLE}" \
-              --builder "${BUILDER}" \
-              --trust-builder \
-              --pull-policy if-not-present \
-              --clear-cache 2>&1 | tail -20
-            END=$(date +%s%N)
-            ELAPSED=$(( (END - START) / 1000000000 ))
+            ELAPSED=""
+            # Time each attempt separately: a retried build re-downloads
+            # everything, so only the successful attempt is a valid sample.
+            for attempt in 1 2 3; do
+              START=$(date +%s%N)
+              if pack build "${IMAGE}" \
+                --path "./samples/${SAMPLE}" \
+                --builder "${BUILDER}" \
+                --trust-builder \
+                --pull-policy if-not-present \
+                --clear-cache 2>&1 | tail -20; then
+                END=$(date +%s%N)
+                ELAPSED=$(( (END - START) / 1000000000 ))
+                break
+              fi
+              echo "::warning::pack build for ${SAMPLE} failed (attempt ${attempt}/3)"
+              if [[ "${attempt}" -lt 3 ]]; then
+                sleep $((attempt * 15))
+              fi
+            done
+
+            if [[ -z "${ELAPSED}" ]]; then
+              echo "pack build failed for ${SAMPLE} after 3 attempts" >&2
+              exit 1
+            fi
+
             TOTAL=$((TOTAL + ELAPSED))
             echo "| ${i} | ${ELAPSED} |" >> "$GITHUB_STEP_SUMMARY"
             echo "Iteration ${i}: ${ELAPSED}s"
@@ -180,11 +191,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - sample: java
-            java_version: "25"
-          - sample: java-native-image
-            java_version: "25"
+        sample: [java, java-native-image]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -192,20 +199,13 @@ jobs:
       - name: Set up pack CLI
         uses: buildpacks/github-actions/setup-pack@7078125d8e32d4e192e8d06eefc2fc3a76eb16ad # v6.2.5
 
-      - name: Set up Java (Spring Boot sample only)
-        if: matrix.java_version != ''
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: ${{ matrix.java_version }}
-          cache: maven
-
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
 
       - name: Run runtime benchmark (${{ matrix.sample }})
         env:
@@ -228,7 +228,7 @@ jobs:
               B)
                 awk -v n="${number}" 'BEGIN { printf "%.2f", n / 1048576 }'
                 ;;
-              KB|KiB)
+              kB|KB|KiB)
                 awk -v n="${number}" 'BEGIN { printf "%.2f", n / 1024 }'
                 ;;
               MB|MiB)
@@ -238,7 +238,8 @@ jobs:
                 awk -v n="${number}" 'BEGIN { printf "%.2f", n * 1024 }'
                 ;;
               *)
-                echo "0.00"
+                echo "Unrecognized Docker memory value: ${value}" >&2
+                return 1
                 ;;
             esac
           }
@@ -248,11 +249,8 @@ jobs:
           }
           trap cleanup EXIT
 
-          # Start from a clean cache for the measurement; if a dependency
-          # download fails, keep the layers already fetched for retries so a
-          # transient Maven Central outage does not restart the whole build.
           cache_args=(--clear-cache)
-          for attempt in 1 2 3 4 5; do
+          for attempt in 1 2 3; do
             if pack build "${IMAGE}" \
               --path "./samples/${SAMPLE}" \
               --builder "${BUILDER}" \
@@ -261,13 +259,13 @@ jobs:
               "${cache_args[@]}" 2>&1 | tail -30; then
               break
             fi
-            if [[ "${attempt}" -eq 5 ]]; then
-              echo "pack build failed for ${SAMPLE} after 5 attempts" >&2
+            if [[ "${attempt}" -eq 3 ]]; then
+              echo "pack build failed for ${SAMPLE} after 3 attempts" >&2
               exit 1
             fi
-            echo "pack build attempt ${attempt} failed — retrying in 30s..."
+            echo "pack build attempt ${attempt} failed. Retrying in 15s."
             cache_args=()
-            sleep 30
+            sleep 15
           done
 
           START=$(date +%s)
@@ -354,7 +352,6 @@ jobs:
     name: Compare run image size vs. Paketo Noble Tiny baseline
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: true
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     steps:
       - name: Checkout
@@ -372,7 +369,17 @@ jobs:
         run: |
           set -euo pipefail
           IMAGE="${{ env.IMAGE_BASE }}/run:latest"
-          docker pull "${IMAGE}"
+          for attempt in 1 2 3; do
+            if docker pull "${IMAGE}"; then
+              break
+            fi
+            echo "Pull attempt ${attempt} failed — retrying in 10s..."
+            sleep 10
+            if [[ "${attempt}" -eq 3 ]]; then
+              echo "Failed to pull ${IMAGE} after 3 attempts" >&2
+              exit 1
+            fi
+          done
           SIZE=$(docker image inspect "${IMAGE}" --format '{{.Size}}')
           echo "size=${SIZE}" >> "$GITHUB_OUTPUT"
           echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
@@ -380,14 +387,25 @@ jobs:
 
       - name: Pull Paketo Noble Tiny run image
         id: baseline
+        continue-on-error: true
         run: |
           set -euo pipefail
-          BASELINE_RUN="paketobuildpacks/run-noble-tiny:latest"
-          docker pull "${BASELINE_RUN}"
-          SIZE=$(docker image inspect "${BASELINE_RUN}" --format '{{.Size}}')
+          RUN_IMAGE="paketobuildpacks/run-noble-tiny:latest"
+          for attempt in 1 2 3; do
+            if docker pull "${RUN_IMAGE}"; then
+              break
+            fi
+            echo "Pull attempt ${attempt} failed — retrying in 10s..."
+            sleep 10
+            if [[ "${attempt}" -eq 3 ]]; then
+              echo "Failed to pull ${RUN_IMAGE} after 3 attempts (baseline comparison will be skipped)" >&2
+              exit 1
+            fi
+          done
+          SIZE=$(docker image inspect "${RUN_IMAGE}" --format '{{.Size}}')
           echo "size=${SIZE}" >> "$GITHUB_OUTPUT"
-          echo "image=${BASELINE_RUN}" >> "$GITHUB_OUTPUT"
-          echo "Paketo Noble Tiny run image: ${SIZE} bytes"
+          echo "image=${RUN_IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "Paketo Noble Tiny run image: ${RUN_IMAGE} – ${SIZE} bytes"
 
       - name: Write run image size comparison summary
         env:
@@ -450,8 +468,8 @@ jobs:
             '{
               distroless_image: $distroless_image,
               distroless_size_bytes: ($distroless_size | tonumber),
-              baseline_image: $baseline_image,
-              baseline_size_bytes: ($baseline_size | tonumber),
+              baseline_image: (if $baseline_image == "" then null else $baseline_image end),
+              baseline_size_bytes: (if $baseline_size == "" then null else ($baseline_size | tonumber) end),
               run_id: $run_id,
               git_sha: $sha,
               created_at: $created_at
@@ -462,4 +480,3 @@ jobs:
         with:
           name: benchmark-run-image-comparison-${{ github.run_id }}
           path: benchmark-results/run-image-comparison.json
-

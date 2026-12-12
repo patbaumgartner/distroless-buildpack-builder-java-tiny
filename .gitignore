@@ -2,6 +2,9 @@
 *.tar
 *.tar.gz
 
+# Maven / OpenRewrite output, at the repository root and in any sample
+target/
+
 # Local pack cache
 .pack/
 
@@ -21,12 +24,11 @@
 .DS_Store
 Thumbs.db
 
-# Java build artifacts.
-# `target/` (unanchored) covers every sample plus the repository root, where
-# `mvn -f samples/<x>/pom.xml -Drewrite.exportDatatables=true` writes its
-# datatable CSVs — those are CI reports, never source.
-target/
+# Maven wrapper and temporary test files
 .mvn/wrapper/maven-wrapper.jar
-
-# Temporary test artifacts
 /tmp/
+
+# Python cache
+__pycache__/
+.mypy_cache/
+.ruff_cache/

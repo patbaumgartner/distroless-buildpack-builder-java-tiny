@@ -1,163 +1,276 @@
 #!/usr/bin/env bash
+# tests/smoke/smoke_test.sh
+#
+# Verifies the contract that this project promises, without needing a shell
+# inside the images under test: the run image is genuinely distroless
+# (no shell, no package manager), runs as a non-root CNB user, carries the
+# CNB metadata that `pack` relies on, and still ships the shared libraries
+# that Paketo buildpacks link their Java runtimes against.
+#
+# Filesystem assertions come from `docker export`, so they work on an image
+# that cannot execute anything.
+#
+# Usage:
+#   ./tests/smoke/smoke_test.sh
+#
+# Environment:
+#   BUILD_IMAGE, RUN_IMAGE, BUILDER_IMAGE   images to check
+#   SMOKE_ARTIFACT_DIR                      directory to write inventories to
+
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 REGISTRY="${REGISTRY:-ghcr.io/patbaumgartner/distroless-buildpack-builder-java-tiny}"
-BUILD_IMAGE="${BUILD_IMAGE:-${REGISTRY}/build:latest}"
-RUN_IMAGE="${RUN_IMAGE:-${REGISTRY}/run:latest}"
-BUILDER_IMAGE="${REGISTRY}:latest"
+TAG="${TAG:-latest}"
+BUILD_IMAGE="${BUILD_IMAGE:-${REGISTRY}/build:${TAG}}"
+RUN_IMAGE="${RUN_IMAGE:-${REGISTRY}/run:${TAG}}"
+BUILDER_IMAGE="${BUILDER_IMAGE:-${REGISTRY}:${TAG}}"
+
 EXPECTED_STACK_ID="io.buildpacks.stacks.noble"
+EXPECTED_RUN_USER="1002:1000"
+EXPECTED_BUILD_UID="1000"
+
+# Java and native executables still need these libraries after trimming.
+REQUIRED_SONAMES=(
+  libc.so.6
+  libstdc++.so.6
+  libgcc_s.so.1
+)
+
+# The Java Tiny run image uses the JDK trust store and ships only UTC.
+FORBIDDEN_SONAMES=(
+  libssl.so.3
+  libcrypto.so.3
+  libgomp.so.1
+)
+
+# Executables that must never reach a distroless runtime.
+FORBIDDEN_PATHS=(
+  bin/sh
+  bin/bash
+  bin/dash
+  bin/busybox
+  usr/bin/sh
+  usr/bin/bash
+  usr/bin/dash
+  usr/bin/apt
+  usr/bin/apt-get
+  usr/bin/dpkg
+  usr/bin/openssl
+)
 
 PASS=0
 FAIL=0
 
-info()  { echo "ℹ  $*"; }
-pass()  { echo "✔  $*"; PASS=$((PASS + 1)); }
-fail()  { echo "✘  $*" >&2; FAIL=$((FAIL + 1)); }
+info() { echo "ℹ  $*"; }
+pass() { echo "✔  $*"; PASS=$((PASS + 1)); }
+fail() { echo "✘  $*" >&2; FAIL=$((FAIL + 1)); }
 
-check_label() {
+WORK_DIR="$(mktemp -d)"
+cleanup() { rm -rf "${WORK_DIR}"; }
+trap cleanup EXIT
+
+# --------------------------------------------------------------------------
+# Docker helpers
+# --------------------------------------------------------------------------
+
+image_exists() { docker image inspect "$1" >/dev/null 2>&1; }
+
+inspect_field() {
+  docker inspect --format "$2" "$1" 2>/dev/null
+}
+
+# Flattens an image to a file listing plus the passwd/group databases.
+# `docker create` never starts the container, so the dummy command does not
+# need to exist inside the image.
+snapshot_image() {
   local image="$1"
-  local label="$2"
-  local expected="$3"
+  local dest="$2"
+  local container
 
-  local actual
-  actual=$(docker inspect --format "{{ index .Config.Labels \"${label}\" }}" "${image}" 2>/dev/null)
+  mkdir -p "${dest}/etc"
+  if ! container=$(docker create "${image}" /cnb-smoke-test-no-op 2>/dev/null); then
+    return 1
+  fi
 
+  local export_status=0
+  docker export "${container}" >"${dest}/rootfs.tar" || export_status=$?
+  docker rm -f "${container}" >/dev/null 2>&1 || true
+  if [[ ${export_status} -ne 0 ]]; then
+    return "${export_status}"
+  fi
+
+  tar -tf "${dest}/rootfs.tar" | sed 's#^\./##' >"${dest}/files.txt" || return 1
+  tar -xf "${dest}/rootfs.tar" -C "${dest}" etc/passwd etc/group || return 1
+  rm -f "${dest}/rootfs.tar"
+}
+
+path_in_image() {
+  grep -qxF "$2" "$1/files.txt"
+}
+
+soname_in_image() {
+  local escaped="${2//./\\.}"
+  escaped="${escaped//+/\\+}"
+  grep -qE "/${escaped}(\.[0-9]+)*$" "$1/files.txt"
+}
+
+# --------------------------------------------------------------------------
+# Assertions
+# --------------------------------------------------------------------------
+
+assert_label() {
+  local image="$1" label="$2" expected="$3" actual
+  actual=$(inspect_field "${image}" "{{ index .Config.Labels \"${label}\" }}")
   if [[ "${actual}" == "${expected}" ]]; then
-    pass "${image}: label '${label}' = '${actual}'"
+    pass "${image}: ${label} = ${actual}"
   else
-    fail "${image}: label '${label}' expected '${expected}', got '${actual}'"
+    fail "${image}: ${label} expected '${expected}', got '${actual}'"
   fi
 }
 
-check_image_user() {
-  local image="$1"
-  local expected_uid="$2"
-
-  local actual
-  actual=$(docker inspect --format "{{ .Config.User }}" "${image}" 2>/dev/null)
-
-  if [[ "${actual}" == *"${expected_uid}"* ]]; then
-    pass "${image}: user contains expected uid '${expected_uid}'"
+assert_config_user() {
+  local image="$1" expected="$2" actual
+  actual=$(inspect_field "${image}" "{{ .Config.User }}")
+  if [[ "${actual}" == "${expected}" ]]; then
+    pass "${image}: runs as ${actual}"
   else
-    fail "${image}: user expected to contain '${expected_uid}', got '${actual}'"
+    fail "${image}: user expected '${expected}', got '${actual}'"
   fi
 }
 
-# ---------------------------------------------------------------------------
-# 1. Stack images – label checks
-# ---------------------------------------------------------------------------
-info "Checking stack image labels..."
+assert_env() {
+  local image="$1" name="$2" expected="$3" actual
+  actual=$(inspect_field "${image}" \
+    "{{ range .Config.Env }}{{ println . }}{{ end }}" | grep "^${name}=" || true)
+  if [[ "${actual}" == "${name}=${expected}" ]]; then
+    pass "${image}: ${name}=${expected}"
+  else
+    fail "${image}: ${name} expected '${expected}', got '${actual:-<unset>}'"
+  fi
+}
 
-if docker image inspect "${BUILD_IMAGE}" >/dev/null 2>&1; then
-  check_label "${BUILD_IMAGE}" "io.buildpacks.stack.id" "${EXPECTED_STACK_ID}"
-else
-  fail "Build image not found locally: ${BUILD_IMAGE} (run 'make build-stack' first)"
-fi
+# --------------------------------------------------------------------------
+# 1. Run image – the distroless runtime contract
+# --------------------------------------------------------------------------
+info "Checking run image: ${RUN_IMAGE}"
 
-if docker image inspect "${RUN_IMAGE}" >/dev/null 2>&1; then
-  check_label "${RUN_IMAGE}" "io.buildpacks.stack.id" "${EXPECTED_STACK_ID}"
-  check_label "${RUN_IMAGE}" "io.buildpacks.base.distro.name" "distroless"
-  check_image_user "${RUN_IMAGE}" "1002"
-else
+if ! image_exists "${RUN_IMAGE}"; then
   fail "Run image not found locally: ${RUN_IMAGE} (run 'make build-stack' first)"
-fi
-
-# ---------------------------------------------------------------------------
-# 2. builder.toml validation (pack inspect-builder if builder is available)
-# ---------------------------------------------------------------------------
-info "Validating builder.toml..."
-
-BUILDER_TOML="${REPO_ROOT}/builder.toml"
-
-# Modern builder.toml uses [build] + [[run.images]] instead of the deprecated [stack].
-if grep -q '\[build\]' "${BUILDER_TOML}"; then
-  pass "builder.toml contains [build] section (modern format)"
-elif grep -q '\[stack\]' "${BUILDER_TOML}"; then
-  pass "builder.toml contains [stack] section (legacy format)"
+elif ! snapshot_image "${RUN_IMAGE}" "${WORK_DIR}/run"; then
+  fail "Could not export run image filesystem: ${RUN_IMAGE}"
 else
-  fail "builder.toml is missing both [build] and [stack] sections"
-fi
+  assert_label "${RUN_IMAGE}" "io.buildpacks.stack.id" "${EXPECTED_STACK_ID}"
+  assert_label "${RUN_IMAGE}" "io.buildpacks.base.distro.name" "debian"
+  assert_label "${RUN_IMAGE}" "io.buildpacks.base.distro.version" "13"
+  assert_config_user "${RUN_IMAGE}" "${EXPECTED_RUN_USER}"
 
-if grep -q 'image\s*=' "${BUILDER_TOML}" || grep -q 'build-image' "${BUILDER_TOML}"; then
-  pass "builder.toml contains build image reference"
-else
-  fail "builder.toml is missing build image reference"
-fi
-
-if grep -qE 'run\.images|run-image' "${BUILDER_TOML}"; then
-  pass "builder.toml contains run image reference"
-else
-  fail "builder.toml is missing run image reference"
-fi
-
-# Description must be non-empty
-if grep -qE '^description\s*=\s*".+"' "${BUILDER_TOML}"; then
-  pass "builder.toml has a non-empty description"
-else
-  fail "builder.toml is missing or has an empty description"
-fi
-
-# Lifecycle version must be set and follow semver (major.minor.patch)
-LIFECYCLE_VERSION=$(grep -oP 'version\s*=\s*"\K[0-9]+\.[0-9]+\.[0-9]+' "${BUILDER_TOML}" | head -1)
-if [[ -n "${LIFECYCLE_VERSION}" ]]; then
-  pass "builder.toml lifecycle version is valid semver: ${LIFECYCLE_VERSION}"
-else
-  fail "builder.toml lifecycle version is missing or not valid semver"
-fi
-
-# Buildpack URIs must use docker:// prefix
-BUILDPACK_URIS=$(grep -oP 'uri\s*=\s*"\K[^"]+' "${BUILDER_TOML}")
-if [[ -n "${BUILDPACK_URIS}" ]]; then
-  all_docker=true
-  while IFS= read -r uri; do
-    if [[ "${uri}" != docker://* ]]; then
-      fail "builder.toml buildpack URI missing docker:// prefix: ${uri}"
-      all_docker=false
+  forbidden_count=0
+  for path in "${FORBIDDEN_PATHS[@]}"; do
+    if path_in_image "${WORK_DIR}/run" "${path}"; then
+      fail "run image is not distroless: /${path} is present"
+      forbidden_count=$((forbidden_count + 1))
     fi
-  done <<< "${BUILDPACK_URIS}"
-  if [[ "${all_docker}" == "true" ]]; then
-    pass "All buildpack URIs use docker:// prefix"
+  done
+  if [[ ${forbidden_count} -eq 0 ]]; then
+    pass "run image contains no shell, package manager, or openssl binary"
   fi
-else
-  fail "builder.toml has no buildpack URIs defined"
-fi
 
-# Each [[order.group]] id+version must match a [[buildpacks]] entry
-ORDER_IDS=$(grep -A2 '\[\[order\.group\]\]' "${BUILDER_TOML}" | grep 'id' | grep -oP '"\K[^"]+')
-ORDER_VERSIONS=$(grep -A2 '\[\[order\.group\]\]' "${BUILDER_TOML}" | grep 'version' | grep -oP '"\K[^"]+')
-if [[ -n "${ORDER_IDS}" ]]; then
-  # Build array of expected buildpack patterns from order groups
-  mapfile -t IDS <<< "${ORDER_IDS}"
-  mapfile -t VERS <<< "${ORDER_VERSIONS}"
-  for idx in "${!IDS[@]}"; do
-    BP_ID="${IDS[$idx]}"
-    BP_VER="${VERS[$idx]:-}"
-    # The URI contains the buildpack name (last path segment) and version after ':'
-    BP_SHORT="${BP_ID##*/}"
-    if grep -q "${BP_SHORT}:${BP_VER}" <<< "${BUILDPACK_URIS}"; then
-      pass "Order group '${BP_ID}:${BP_VER}' matches a buildpack URI"
+  missing_sonames=()
+  for soname in "${REQUIRED_SONAMES[@]}"; do
+    soname_in_image "${WORK_DIR}/run" "${soname}" || missing_sonames+=("${soname}")
+  done
+  if [[ ${#missing_sonames[@]} -eq 0 ]]; then
+    pass "run image provides all ${#REQUIRED_SONAMES[@]} required shared libraries"
+  else
+    fail "run image is missing shared libraries: ${missing_sonames[*]}"
+  fi
+
+  for soname in "${FORBIDDEN_SONAMES[@]}"; do
+    if soname_in_image "${WORK_DIR}/run" "${soname}"; then
+      fail "run image includes trimmed library: ${soname}"
+    fi
+  done
+  if grep -qE '^etc/ssl(/|$)' "${WORK_DIR}/run/files.txt"; then
+    fail "run image includes the system TLS configuration"
+  fi
+
+  if grep -qE "^cnb:[^:]*:1002:1000:" "${WORK_DIR}/run/etc/passwd"; then
+    pass "run image /etc/passwd declares cnb as uid 1002, gid 1000"
+  else
+    fail "run image /etc/passwd has no cnb user with uid 1002 and gid 1000"
+  fi
+
+  if grep -qE "^cnb:[^:]*:1000:" "${WORK_DIR}/run/etc/group"; then
+    pass "run image /etc/group declares cnb as gid 1000"
+  else
+    fail "run image /etc/group has no cnb group with gid 1000"
+  fi
+
+  for path in usr/share/zoneinfo/Etc/UTC usr/share/zoneinfo/UTC; do
+    if grep -qE "^${path}(/|$)" "${WORK_DIR}/run/files.txt"; then
+      pass "run image ships /${path}"
     else
-      fail "Order group '${BP_ID}:${BP_VER}' has no matching buildpack URI"
+      fail "run image is missing /${path}"
     fi
   done
 fi
 
-# Targets must define os and arch
-TARGET_COUNT=$(grep -c '\[\[targets\]\]' "${BUILDER_TOML}" 2>/dev/null || echo "0")
-if [[ "${TARGET_COUNT}" -gt 0 ]]; then
-  pass "builder.toml defines ${TARGET_COUNT} target platform(s)"
+# --------------------------------------------------------------------------
+# 2. Build image – CNB build-time contract
+# --------------------------------------------------------------------------
+info "Checking build image: ${BUILD_IMAGE}"
+
+if ! image_exists "${BUILD_IMAGE}"; then
+  fail "Build image not found locally: ${BUILD_IMAGE} (run 'make build-stack' first)"
 else
-  info "builder.toml does not define explicit targets (using defaults)"
+  assert_label "${BUILD_IMAGE}" "io.buildpacks.stack.id" "${EXPECTED_STACK_ID}"
+  assert_label "${BUILD_IMAGE}" "io.buildpacks.base.distro.name" "ubuntu"
+  assert_label "${BUILD_IMAGE}" "io.buildpacks.base.distro.version" "24.04"
+  assert_config_user "${BUILD_IMAGE}" "cnb"
+  assert_env "${BUILD_IMAGE}" "CNB_USER_ID" "${EXPECTED_BUILD_UID}"
+  assert_env "${BUILD_IMAGE}" "CNB_GROUP_ID" "1000"
+  assert_env "${BUILD_IMAGE}" "CNB_STACK_ID" "${EXPECTED_STACK_ID}"
 fi
 
-# ---------------------------------------------------------------------------
-# 3. Builder image (if available)
-# ---------------------------------------------------------------------------
-if docker image inspect "${BUILDER_IMAGE}" >/dev/null 2>&1; then
-  info "Inspecting builder image..."
+# --------------------------------------------------------------------------
+# 3. Both images must agree on the stack id, or `pack` refuses the builder
+# --------------------------------------------------------------------------
+if image_exists "${BUILD_IMAGE}" && image_exists "${RUN_IMAGE}"; then
+  build_stack_id=$(inspect_field "${BUILD_IMAGE}" \
+    '{{ index .Config.Labels "io.buildpacks.stack.id" }}')
+  run_stack_id=$(inspect_field "${RUN_IMAGE}" \
+    '{{ index .Config.Labels "io.buildpacks.stack.id" }}')
+  if [[ "${build_stack_id}" == "${run_stack_id}" ]]; then
+    pass "build and run images agree on stack id '${build_stack_id}'"
+  else
+    fail "stack id mismatch: build='${build_stack_id}' run='${run_stack_id}'"
+  fi
+fi
+
+# --------------------------------------------------------------------------
+# 4. builder.toml
+# --------------------------------------------------------------------------
+info "Validating builder.toml..."
+
+if ! command -v python3 >/dev/null 2>&1; then
+  fail "python3 is required to validate builder.toml"
+elif toml_errors=$(python3 "${SCRIPT_DIR}/validate_builder_toml.py" \
+  "${REPO_ROOT}/builder.toml" 2>&1); then
+  pass "builder.toml structural validation passed"
+else
+  while IFS= read -r line; do
+    fail "builder.toml: ${line}"
+  done <<<"${toml_errors}"
+fi
+
+# --------------------------------------------------------------------------
+# 5. Builder image (only when it has been assembled locally)
+# --------------------------------------------------------------------------
+if image_exists "${BUILDER_IMAGE}"; then
+  info "Inspecting builder image: ${BUILDER_IMAGE}"
   if pack builder inspect "${BUILDER_IMAGE}" >/dev/null 2>&1; then
     pass "${BUILDER_IMAGE}: pack builder inspect succeeded"
   else
@@ -167,25 +280,17 @@ else
   info "Builder image not found locally – skipping builder inspect"
 fi
 
-# ---------------------------------------------------------------------------
-# 4. Dockerfile syntax check
-# ---------------------------------------------------------------------------
-if command -v hadolint >/dev/null 2>&1; then
-  info "Running hadolint on Dockerfiles..."
-  for df in "${REPO_ROOT}/stack/build/Dockerfile" "${REPO_ROOT}/stack/run/Dockerfile"; do
-    if hadolint "${df}" 2>&1; then
-      pass "${df}: hadolint passed"
-    else
-      fail "${df}: hadolint reported issues"
-    fi
-  done
-else
-  info "hadolint not found – skipping Dockerfile lint"
+# --------------------------------------------------------------------------
+# 6. Publish the run image inventory so slimming changes can be diffed
+# --------------------------------------------------------------------------
+if [[ -n "${SMOKE_ARTIFACT_DIR:-}" && -f "${WORK_DIR}/run/files.txt" ]]; then
+  mkdir -p "${SMOKE_ARTIFACT_DIR}"
+  cp "${WORK_DIR}/run/files.txt" "${SMOKE_ARTIFACT_DIR}/run-image-files.txt"
+  grep -oE '[^/]*\.so(\.[0-9]+)*$' "${WORK_DIR}/run/files.txt" | sort -u \
+    >"${SMOKE_ARTIFACT_DIR}/run-image-sonames.txt"
+  info "Wrote run image inventory to ${SMOKE_ARTIFACT_DIR}"
 fi
 
-# ---------------------------------------------------------------------------
-# Summary
-# ---------------------------------------------------------------------------
 echo ""
 echo "-------------------------------"
 echo "Smoke test results: ${PASS} passed, ${FAIL} failed"
