@@ -1,6 +1,6 @@
 # Sample: Java / GraalVM Native Image
 
-Minimal Spring Boot web application compiled as a GraalVM Native Image binary, demonstrating the distroless buildpack builder with ahead-of-time compilation.
+A Spring Boot web app compiled with GraalVM Native Image.
 
 ## Endpoints
 
@@ -20,7 +20,7 @@ pack build my-native-app \
 ## Build with Maven
 
 ```bash
-mvn spring-boot:build-image
+mvn -Pnative spring-boot:build-image -Dspring-boot.build-image.imageName=my-native-app
 ```
 
 ## Run
@@ -32,7 +32,7 @@ curl http://localhost:8080/
 
 ## Build environment variables
 
-See `project.toml` for buildpack configuration:
+Pack reads these settings from `project.toml`.
 
 | Variable | Value | Purpose |
 |----------|-------|---------|
@@ -47,16 +47,10 @@ See `project.toml` for buildpack configuration:
 mvn test
 ```
 
-Runs endpoint-level integration tests using Spring MockMvc.
+The MockMvc tests cover both endpoints.
 
-## Notes
-
-- Native Image compilation is resource-intensive (expect 4+ GB RAM, several minutes)
-- The resulting container starts in milliseconds and uses significantly less memory than JVM mode
-- Tests are skipped during the native image build phase (`-Dmaven.test.skip=true`) but should be run separately via `mvn test`
+Native compilation takes several minutes and needs several gigabytes of RAM. The pack build skips Maven tests, so run `mvn test` separately.
 
 ## Runtime Constraints
 
-This sample is built for the distroless run image profile used by this repository.
-Review runtime compatibility notes in the root README before using this pattern
-for workloads that depend on system SSL/CA bundles or extra native libraries.
+See [Runtime Compatibility](../../README.md#runtime-compatibility) for system TLS and native library requirements.

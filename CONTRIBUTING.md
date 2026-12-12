@@ -1,66 +1,27 @@
 # Contributing
 
-## How to Contribute
+## Reporting Bugs
 
-### Reporting bugs
-
-Open a [GitHub Issue](https://github.com/patbaumgartner/distroless-buildpack-builder-java-tiny/issues/new) with:
+Include the following in your [bug report](https://github.com/patbaumgartner/distroless-buildpack-builder-java-tiny/issues/new).
 
 - Steps to reproduce
-- Expected vs. actual behaviour
+- Expected and actual behavior
 - Your `pack version` and `docker version` output
 
-### Submitting changes
+Report security issues privately using [SECURITY.md](SECURITY.md).
 
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feat/my-feature`
-3. Make your changes (see guidelines below)
-4. Run smoke tests: `make test-smoke`
-5. Open a Pull Request against `main`
+## Submitting Changes
 
-## Development Setup
+Fork the repository, create a branch, and open a pull request against `main`. Follow the [local build instructions](README.md#building-locally) to set up the tools and build the images.
 
-| Tool | Min version |
-|------|------------|
-| Docker | 20.10 |
-| [pack CLI](https://buildpacks.io/docs/tools/pack/) | 0.33 |
-| Java / Maven | JDK 25+ (for Java samples) |
-| make | any |
-| hadolint (optional) | 2.x |
-
-```bash
-git clone https://github.com/patbaumgartner/distroless-buildpack-builder-java-tiny.git
-cd distroless-buildpack-builder-java-tiny
-
-make build-stack    # Build stack images (requires Docker)
-make build-builder  # Assemble the CNB builder (requires pack)
-make test-smoke     # Run smoke tests
-make test           # Run full integration tests
-```
-
-## Pull Request Guidelines
-
-- All smoke tests must pass (`make test-smoke`)
-- Run `make lint` and address Hadolint warnings
-- Update `README.md` if you change public-facing behaviour
-- Keep PRs focused on a single concern
-- All Quality Gates and Security Scan checks must be green (see the [Quality Contract](README.md#quality-contract) in the README)
-
-## Maintainer Checklist — Adding a New Sample
-
-When adding a new sample application under `samples/`, update **all** of the following to keep the repository in sync:
-
-- [ ] `.github/workflows/benchmark.yml` — add the sample to the benchmark matrix
-- [ ] `.github/workflows/test.yml` — add `pack build` and container verification steps
-- [ ] `.github/workflows/quality-gates.yml` — add the sample to the `java-static-analysis` matrix
-- [ ] `.github/dependabot.yml` — add dependency tracking for the new sample
-- [ ] `tests/integration/test_builder.sh` — add the sample to the integration test loop
-- [ ] `README.md` — update the Sample Applications table
-- [ ] New sample `README.md` — include Endpoints, Build, Tests, and Runtime Constraints sections
+- Run `make test` and `make lint`. The linter needs Hadolint and ShellCheck.
+- Use JDK 25 and Maven to test Spring Boot’s Maven image build.
+- Update the README when a command or user-facing behavior changes.
+- If a performance change requires a new limit, update [the budgets](benchmarks/budgets.json) and explain the change in the pull request.
 
 ## Commit Style
 
-Follow [Conventional Commits](https://www.conventionalcommits.org/):
+Use [Conventional Commits](https://www.conventionalcommits.org/).
 
 ```text
 feat(stack): upgrade distroless to latest nonroot tag
@@ -71,12 +32,9 @@ docs: add section on custom stack IDs
 
 ## Updating Buildpack Versions
 
-Pinned versions in `builder.toml` are managed automatically by **Renovate**. To update manually:
+Renovate tracks lifecycle and buildpack versions in `builder.toml`. To update a buildpack by hand, change the tag in its `[[buildpacks]]` URI and the matching version in `[[order.group]]`. Run `make test-unit`, then build and test the image locally.
 
-1. Find the current tag on GHCR (e.g. `ghcr.io/paketobuildpacks/java`)
-2. Update the `uri` in the `[[buildpacks]]` block
-3. Update the matching `version` in the `[[order.group]]` block
-4. Build and test locally
+Dependabot tracks sample dependencies, base images, and GitHub Actions. OpenRewrite checks the Java samples and can open monthly pull requests for recipe changes.
 
 ## License
 

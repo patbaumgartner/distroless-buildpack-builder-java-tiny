@@ -29,7 +29,7 @@
       "description": "Paketo buildpack URI versions in [[buildpacks]] sections",
       "managerFilePatterns": ["/^builder\\.toml$/"],
       "matchStrings": [
-        "uri\\s*=\\s*\"docker://(?<depName>[^:\"]+):(?<currentValue>[^\"]+)\""
+        "uri\\s*=\\s*\"docker://(?:docker\\.io/)?(?<depName>[^:\"]+):(?<currentValue>[^\"]+)\""
       ],
       "datasourceTemplate": "docker"
     },

@@ -20,10 +20,6 @@ permissions:
   contents: read
   packages: read
 
-# trivy-action strips the `severity` filter from SARIF output unless
-# `limit-severities-for-sarif` is enabled, and findings with no upstream fix
-# cannot be actioned. Keep code scanning focused on the CRITICAL/HIGH policy
-# declared on each scan step.
 jobs:
   # -------------------------------------------------------------------------
   # Scan Dockerfiles with Hadolint (Dockerfile best practices)
@@ -92,9 +88,7 @@ jobs:
           output: trivy-fs.sarif
           severity: CRITICAL,HIGH
           limit-severities-for-sarif: true
-          ignore-unfixed: true
           exit-code: "0"
-          github-pat: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload Trivy SARIF – filesystem
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
@@ -125,7 +119,7 @@ jobs:
         with:
           context: ./stack/build
           load: true
-          tags: distroless-buildpack-builder/build:scan
+          tags: distroless-buildpack-builder-java-tiny/build:scan
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -133,14 +127,12 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
-          scan-ref: distroless-buildpack-builder/build:scan
+          scan-ref: distroless-buildpack-builder-java-tiny/build:scan
           format: sarif
           output: trivy-build-image.sarif
           severity: CRITICAL,HIGH
           limit-severities-for-sarif: true
-          ignore-unfixed: true
           exit-code: "0"
-          github-pat: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload Trivy SARIF – build stack image
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
@@ -171,7 +163,7 @@ jobs:
         with:
           context: ./stack/run
           load: true
-          tags: distroless-buildpack-builder/run:scan
+          tags: distroless-buildpack-builder-java-tiny/run:scan
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -179,14 +171,12 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
-          scan-ref: distroless-buildpack-builder/run:scan
+          scan-ref: distroless-buildpack-builder-java-tiny/run:scan
           format: sarif
           output: trivy-run-image.sarif
           severity: CRITICAL,HIGH
           limit-severities-for-sarif: true
-          ignore-unfixed: true
           exit-code: "0"
-          github-pat: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload Trivy SARIF – run stack image
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5

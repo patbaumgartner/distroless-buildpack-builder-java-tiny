@@ -49,6 +49,7 @@ jobs:
           mvn -B -f samples/java/pom.xml --no-transfer-progress \
             org.openrewrite.maven:rewrite-maven-plugin:${{ env.REWRITE_PLUGIN_VERSION }}:dryRun \
             -Drewrite.configLocation="${{ env.REWRITE_CONFIG_PATH }}" \
+            -Drewrite.failOnInvalidActiveRecipes=true \
             -Drewrite.activeRecipes=com.patbaumgartner.CodeCleanup \
             -Drewrite.exportDatatables=true
 
@@ -57,6 +58,7 @@ jobs:
           mvn -B -f samples/java-native-image/pom.xml --no-transfer-progress \
             org.openrewrite.maven:rewrite-maven-plugin:${{ env.REWRITE_PLUGIN_VERSION }}:dryRun \
             -Drewrite.configLocation="${{ env.REWRITE_CONFIG_PATH }}" \
+            -Drewrite.failOnInvalidActiveRecipes=true \
             -Drewrite.activeRecipes=com.patbaumgartner.CodeCleanup \
             -Drewrite.exportDatatables=true
 
@@ -96,6 +98,7 @@ jobs:
           mvn -B -f samples/java/pom.xml --no-transfer-progress \
             org.openrewrite.maven:rewrite-maven-plugin:${{ env.REWRITE_PLUGIN_VERSION }}:run \
             -Drewrite.configLocation="${{ env.REWRITE_CONFIG_PATH }}" \
+            -Drewrite.failOnInvalidActiveRecipes=true \
             -Drewrite.activeRecipes=com.patbaumgartner.CodeCleanup
 
       - name: Apply OpenRewrite modernization pack (java-native-image sample)
@@ -103,6 +106,7 @@ jobs:
           mvn -B -f samples/java-native-image/pom.xml --no-transfer-progress \
             org.openrewrite.maven:rewrite-maven-plugin:${{ env.REWRITE_PLUGIN_VERSION }}:run \
             -Drewrite.configLocation="${{ env.REWRITE_CONFIG_PATH }}" \
+            -Drewrite.failOnInvalidActiveRecipes=true \
             -Drewrite.activeRecipes=com.patbaumgartner.CodeCleanup
 
       - name: Create modernization pull request

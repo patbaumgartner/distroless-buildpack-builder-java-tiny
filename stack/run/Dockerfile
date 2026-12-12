@@ -1,4 +1,4 @@
-# Run stack image – minimal runtime base for CNB-built Java application images.
+# Run image for CNB-built Java applications.
 #
 # Two-stage build: an Ubuntu helper copies distroless/cc into /rootfs, strips
 # libraries Java never uses, and adds the CNB user. The final image is assembled
@@ -11,7 +11,7 @@
 # Because distroless has no shell we cannot run rm inside it directly;
 # instead we copy its entire filesystem into /rootfs inside an Ubuntu helper layer,
 # delete the dead-weight files, and hand /rootfs to the scratch stage below.
-FROM gcr.io/distroless/cc:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS distroless-src
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS distroless-src
 # hadolint ignore=DL3006
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS cc-trimmer
 
@@ -27,15 +27,16 @@ FROM scratch
 
 ARG CNB_USER_ID=1002
 ARG CNB_GROUP_ID=1000
+ARG CNB_STACK_ID="io.buildpacks.stacks.noble"
 
 # Trimmed distroless/cc: glibc + libstdc++ + libgcc_s, no SSL, no CA bundle
 COPY --from=cc-trimmer /rootfs/ /
 
-LABEL io.buildpacks.stack.id="io.buildpacks.stacks.noble"
-LABEL io.buildpacks.base.distro.name="distroless"
-LABEL io.buildpacks.base.distro.version="cc"
+LABEL io.buildpacks.stack.id="${CNB_STACK_ID}"
+LABEL io.buildpacks.base.distro.name="debian"
+LABEL io.buildpacks.base.distro.version="13"
 LABEL maintainer="patbaumgartner"
 LABEL org.opencontainers.image.source="https://github.com/patbaumgartner/distroless-buildpack-builder-java-tiny"
-LABEL org.opencontainers.image.description="Run stack image for the Distroless Buildpack Builder Java Tiny (Google Distroless cc, SSL-stripped)"
+LABEL org.opencontainers.image.description="Run image for the Distroless Buildpack Builder Java Tiny (trimmed Google Distroless cc on Debian 13)"
 
 USER ${CNB_USER_ID}:${CNB_GROUP_ID}

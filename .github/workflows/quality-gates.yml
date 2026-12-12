@@ -20,35 +20,34 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Run ShellCheck
-        uses: ludeeus/action-shellcheck@00cae500b08a931fb5698e11e79bfbd38e612a38 # 2.0.0
-        with:
-          scandir: .
-          severity: warning
+      - name: Install shellcheck if missing
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y shellcheck
+          fi
+
+      - name: Run ShellCheck on shell scripts
+        run: make lint-shell
 
       - name: Install actionlint
-        run: bash <(curl -sSf https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+        run: GOBIN="$RUNNER_TEMP" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
 
       - name: Run actionlint
-        run: ./actionlint -color
+        run: '"$RUNNER_TEMP/actionlint" -color'
 
       - name: Run markdownlint
-        uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
-        with:
-          globs: "**/*.md"
+        run: npx --yes markdownlint-cli@0.41.0 . --config .markdownlint.yml
 
-  java-static-analysis:
+  checkstyle:
     name: Java static analysis (${{ matrix.sample }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      REWRITE_PLUGIN_VERSION: "6.38.0"
-      REWRITE_CONFIG_PATH: "${{ github.workspace }}/openrewrite/rewrite.yml"
     strategy:
       fail-fast: false
       matrix:
@@ -64,18 +63,6 @@ jobs:
           java-version: "25"
           cache: maven
 
-      - name: Run OpenRewrite dry-run
-        run: |
-          mvn -B -f samples/${{ matrix.sample }}/pom.xml --no-transfer-progress \
-            org.openrewrite.maven:rewrite-maven-plugin:${{ env.REWRITE_PLUGIN_VERSION }}:dryRun \
-            -Drewrite.configLocation="${{ env.REWRITE_CONFIG_PATH }}" \
-            -Drewrite.activeRecipes=com.patbaumgartner.CodeCleanup \
-            -Dmaven.test.skip=true
-
-      - name: Run Checkstyle
-        working-directory: ./samples/${{ matrix.sample }}
-        run: mvn -B checkstyle:check --no-transfer-progress
-
-      - name: Run tests
+      - name: Run Checkstyle and tests
         working-directory: ./samples/${{ matrix.sample }}
         run: mvn -B test --no-transfer-progress
